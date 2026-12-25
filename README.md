@@ -2,9 +2,9 @@
 
 [Read in Russian](README.ru.md)
 
-> **v1.9.3 (Stable)**
+> **v1.10.0 (Stable)**
 
-![Version](https://img.shields.io/badge/version-1.9.3-blue)
+![Version](https://img.shields.io/badge/version-1.10.0-blue)
 ![Bash](https://img.shields.io/badge/Bash-4.0+-green)
 ![DDEV](https://img.shields.io/badge/DDEV-1.21.0+-blue)
 ![Docker](https://img.shields.io/badge/Docker-20.10+-blue)
@@ -155,7 +155,7 @@ The shipped v1.6.0 command uses `--provider`, not `--driver`, and discovers the 
 | --- | --- | --- |
 | `--project-name NAME` | Auto-detected from the current DDEV directory, otherwise interactive | Project to publish |
 | `--cms-type TYPE` | Auto-detected; `wordpress`, `joomla`, `opencart`, `php` | Controls URL replacement and CMS cleanup |
-| `--provider=PROVIDER` | `cloudflare` or `ngrok`; configured default, then available provider | Selects `cloudflared` or ngrok |
+| `--provider=PROVIDER` | `cloudflare`, `ngrok`, `localhost.run` or `pinggy`; configured default, then available provider | Selects `cloudflared`, ngrok, or an SSH reverse tunnel |
 | `--driver=<cloudflared\|ngrok>` | Not parsed in v1.6.0 | Use `--provider` |
 | `--port PORT` | Not parsed in v1.6.0; DDEV port is detected | Use DDEV's detected host port |
 | `-y`, `--yes` | Off | Skips confirmations |
@@ -283,9 +283,11 @@ auto_update_check = true
 
 ## Tunnels
 
-Cloudflare Tunnel is the verified and recommended provider. The ngrok provider is experimental and untested in restricted regions; upstream geo-blocking may return `ERR_NGROK_9040`. Provider selection is configured with `default_tunnel_provider` or `--provider=cloudflare|ngrok`.
+Cloudflare Tunnel is the verified and recommended provider. The ngrok provider is experimental and untested in restricted regions; upstream geo-blocking may return `ERR_NGROK_9040`. Provider selection is configured with `default_tunnel_provider` or `--provider=cloudflare|ngrok|localhost.run|pinggy`.
 
-The Cloudflare driver runs `cloudflared tunnel --url http://127.0.0.1:<host-port>` and passes the local domain as `--http-host-header`. The ngrok driver starts `ngrok http`, reads `127.0.0.1:4040/api/tunnels`, and selects an HTTPS endpoint using jq, Python or a grep fallback.
+The SSH providers (`localhost.run` and `pinggy`) use a plain `ssh -R` reverse tunnel: no vendor binary and no account are required. The public URL is parsed from the SSH banner. If neither `cloudflared` nor `ngrok` is installed but `ssh` is available, the first-run wizard defaults to `localhost.run`.
+
+The Cloudflare driver runs `cloudflared tunnel --url http://127.0.0.1:<host-port>` and passes the local domain as `--http-host-header`. The ngrok driver starts `ngrok http`, reads `127.0.0.1:4040/api/tunnels`, and selects an HTTPS endpoint using jq, Python or a grep fallback. The SSH driver runs `ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ExitOnForwardFailure=yes -R 80:127.0.0.1:<host-port>` against `nokey@localhost.run` or `free.pinggy.io`, then parses the public URL from the banner.
 
 ### Browser local-network prompts
 
@@ -366,7 +368,7 @@ bash tests/test_tunnel_patch.sh
 bash tests/test_macos_sim.sh
 ```
 
-The v1.9.3 repository includes Linux and Darwin-simulation coverage. Real hardware macOS, WSL2 and field-environment coverage remain separate roadmap items.
+The v1.10.0 repository includes Linux and Darwin-simulation coverage. Real hardware macOS, WSL2 and field-environment coverage remain separate roadmap items.
 
 ## Troubleshooting
 

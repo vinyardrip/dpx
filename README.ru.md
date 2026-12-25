@@ -2,9 +2,9 @@
 
 [Читать на английском](README.md)
 
-> **v1.9.3 (Stable)**
+> **v1.10.0 (Stable)**
 
-![Version](https://img.shields.io/badge/version-1.9.3-blue)
+![Version](https://img.shields.io/badge/version-1.10.0-blue)
 ![Bash](https://img.shields.io/badge/Bash-4.0+-green)
 ![DDEV](https://img.shields.io/badge/DDEV-1.21.0+-blue)
 ![Docker](https://img.shields.io/badge/Docker-20.10+-blue)
@@ -154,7 +154,7 @@ dpx tunnel --project-name mysite --provider=cloudflare
 | --- | --- | --- |
 | `--project-name NAME` | Автоопределение из текущего каталога DDEV, затем интерактивный выбор | Проект для публикации |
 | `--cms-type TYPE` | Автоопределение; `wordpress`, `joomla`, `opencart`, `php` | Управляет заменой URL и очисткой CMS |
-| `--provider=PROVIDER` | `cloudflare` или `ngrok`; конфигурация, затем доступный провайдер | Выбирает `cloudflared` или ngrok |
+| `--provider=PROVIDER` | `cloudflare`, `ngrok`, `localhost.run` или `pinggy`; конфигурация, затем доступный провайдер | Выбирает `cloudflared`, ngrok или SSH-реверс-туннель |
 | `--driver=<cloudflared\|ngrok>` | Не разбирается в v1.6.0 | Используйте `--provider` |
 | `--port PORT` | Не разбирается в v1.6.0; порт определяется DDEV | Используется обнаруженный порт DDEV |
 | `-y`, `--yes` | По умолчанию выключен | Пропускает подтверждения |
@@ -229,7 +229,7 @@ Ctrl+C запускает trap отката: восстанавливает `wp-
 | Команда | Назначение | Детали реализации |
 | --- | --- | --- |
 | `dpx new` / `dpx site new` | Создание проекта | Шесть типов CMS/фреймворков; `--cms`, `--php`, `--db`, `-y`; `new-wp` — алиас WordPress |
-| `dpx tunnel` | Публикация проекта DDEV | Cloudflare или ngrok; замена URL WordPress; smart-блок `wp-config.php`; override Nginx; откат через trap |
+| `dpx tunnel` | Публикация проекта DDEV | Cloudflare, ngrok или SSH (localhost.run, pinggy); замена URL WordPress; smart-блок `wp-config.php`; override Nginx; откат через trap |
 | `dpx db pull` / `refresh` | Обновление локальной БД из продакшена | Защитный бэкап, импорт и замена URL с учётом CMS |
 | `dpx db snap` / `db-snap` | Локальный снимок БД | Несжатый экспорт и хранение последних 3 |
 | `dpx db restore` / `db-restore` | Восстановление локального бэкапа БД | Защитный дамп перед импортом и post-processing CMS |
@@ -282,9 +282,11 @@ auto_update_check = true
 
 ## Туннели
 
-Cloudflare Tunnel — проверенный и рекомендуемый провайдер. Провайдер ngrok экспериментальный и не тестировался в регионах с ограничениями; геоблокировка upstream может вернуть `ERR_NGROK_9040`. Провайдер задаётся через `default_tunnel_provider` или `--provider=cloudflare|ngrok`.
+Cloudflare Tunnel — проверенный и рекомендуемый провайдер. Провайдер ngrok экспериментальный и не тестировался в регионах с ограничениями; геоблокировка upstream может вернуть `ERR_NGROK_9040`. Провайдер задаётся через `default_tunnel_provider` или `--provider=cloudflare|ngrok|localhost.run|pinggy`.
 
-Драйвер Cloudflare запускает `cloudflared tunnel --url http://127.0.0.1:<host-port>` и передаёт локальный домен через `--http-host-header`. Драйвер ngrok запускает `ngrok http`, читает `127.0.0.1:4040/api/tunnels` и выбирает HTTPS endpoint через jq, Python или fallback на grep.
+SSH-провайдеры (`localhost.run` и `pinggy`) используют обычный реверс-туннель `ssh -R`: не нужны сторонние бинарники и аккаунт. Публичный URL парсится из SSH-баннера. Если не установлены ни `cloudflared`, ни `ngrok`, но доступен `ssh`, мастер первого запуска по умолчанию выбирает `localhost.run`.
+
+Драйвер Cloudflare запускает `cloudflared tunnel --url http://127.0.0.1:<host-port>` и передаёт локальный домен через `--http-host-header`. Драйвер ngrok запускает `ngrok http`, читает `127.0.0.1:4040/api/tunnels` и выбирает HTTPS endpoint через jq, Python или fallback на grep. SSH-драйвер запускает `ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ExitOnForwardFailure=yes -R 80:127.0.0.1:<host-port>` к `nokey@localhost.run` или `free.pinggy.io` и парсит публичный URL из баннера.
 
 ### Запросы браузера к локальной сети
 
@@ -365,7 +367,7 @@ bash tests/test_tunnel_patch.sh
 bash tests/test_macos_sim.sh
 ```
 
-В репозитории v1.9.3 есть покрытие Linux и симуляция Darwin. Реальный macOS, WSL2 и полевое тестирование остаются отдельными пунктами roadmap.
+В репозитории v1.10.0 есть покрытие Linux и симуляция Darwin. Реальный macOS, WSL2 и полевое тестирование остаются отдельными пунктами roadmap.
 
 ## Решение проблем
 
