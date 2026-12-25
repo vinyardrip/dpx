@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # =================================================================
 # DPX Command: tunnel - forwarding tunnel for show project client
-# Providers: cloudflared (Cloudflare Tunnel), ngrok — both fully working
+# Providers: cloudflared (Cloudflare Tunnel), ngrok, localhost.run, pinggy (SSH)
 # Architecture: DPX_SMART_TUNNEL — self-activating block
-# Version: v1.6.0 — ngrok provider (API-driven URL extraction + fallback parsers)
+# Version: v1.10.0 — SSH providers (localhost.run, pinggy) + cloudflare
+#          api.trycloudflare.com false-positive fix
 # =================================================================
 
 # Connect modules
@@ -19,6 +20,8 @@ source "${DPX_ROOT}/lib/projects.sh"
 
 readonly TUNNEL_PROVIDER_CLOUDFLARE="cloudflare"
 readonly TUNNEL_PROVIDER_NGROK="ngrok"
+readonly TUNNEL_PROVIDER_LOCALHOSTRUN="localhost.run"
+readonly TUNNEL_PROVIDER_PINGGY="pinggy"
 readonly WP_CONFIG_PROTECTED_TAIL=10
 
 # =================================================================
@@ -39,6 +42,21 @@ readonly WP_CONFIG_PROTECTED_TAIL=10
 TUNNEL_NGROK_API_PORT="${DPX_NGROK_API_PORT:-4040}"
 TUNNEL_NGROK_MAX_WAIT="${DPX_NGROK_MAX_WAIT:-10}"
 TUNNEL_NGROK_POLL_INTERVAL="${DPX_NGROK_POLL_INTERVAL:-0.5}"
+
+# =================================================================
+# SSH DRIVER — CONFIGURABLE PARAMETERS (v1.10.0)
+#
+# TUNNEL_SSH_MAX_WAIT       budget expecting the public URL from the
+#                           ssh banner, seconds; DPX_TUNNEL_SSH_MAX_WAIT.
+# TUNNEL_SSH_POLL_INTERVAL  banner re-scan interval, seconds;
+#                           DPX_TUNNEL_SSH_POLL_INTERVAL.
+#
+# Variable NOT readonly intentional: tests substitute interval,
+# so that not wait full timeout.
+# =================================================================
+
+TUNNEL_SSH_MAX_WAIT="${DPX_TUNNEL_SSH_MAX_WAIT:-30}"
+TUNNEL_SSH_POLL_INTERVAL="${DPX_TUNNEL_SSH_POLL_INTERVAL:-0.5}"
 
 # =================================================================
 # CROSS-PLATFORM PATH NORMALIZATION (v1.4.11)
@@ -76,7 +94,7 @@ show_tunnel_help() {
  ${COLOR_BOLD}$(t tunnel.help.options)${COLOR_RESET}
     --project-name NAME    $(t tunnel.help.project_option)
     --cms-type TYPE        $(t tunnel.help.cms_option)
-    --provider=ngrok|cloudflare
+    --provider=ngrok|cloudflare|localhost.run|pinggy
                            $(t tunnel.help.provider_option)
     -y, --yes              $(t tunnel.help.yes_option)
     -h, --help             $(t tunnel.help.help_option)
@@ -115,6 +133,10 @@ tunnel_detect_providers() {
     fi
     if command -v ngrok >/dev/null 2>&1; then
         available+=("$TUNNEL_PROVIDER_NGROK")
+    fi
+    if command -v ssh >/dev/null 2>&1; then
+        available+=("$TUNNEL_PROVIDER_LOCALHOSTRUN")
+        available+=("$TUNNEL_PROVIDER_PINGGY")
     fi
     printf '%s\n' "${available[@]}"
 }
@@ -166,6 +188,19 @@ tunnel_cloudflare_check() {
     return 0
 }
 
+# Extracts the FIRST trycloudflare.com URL from cloudflared output.
+# api.trycloudflare.com is rejected: that host appears in the request
+# error of a FAILED quick tunnel ("Post \"https://api.trycloudflare.com/
+# tunnel\": connection reset by peer") — matching it made DPX report a
+# bogus "Tunnel created" URL before noticing the dead process.
+_tunnel_cloudflare_parse_log() {
+    local payload="$1"
+    printf '%s\n' "$payload" \
+        | grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' \
+        | grep -v '^https://api\.' \
+        | head -1
+}
+
 tunnel_cloudflare_start() {
     local target_url="$1"
     local log_file="$2"
@@ -189,8 +224,13 @@ tunnel_cloudflare_start() {
     local waited=0
 
     while (( waited < max_wait )); do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            print_error "$(t tunnel.cloudflare.exited)"
+            tail -5 "$log_file" 2>/dev/null | sed 's/^/    /' >&2
+            return 1
+        fi
         if [[ -f "$log_file" ]]; then
-            tunnel_url=$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$log_file" 2>/dev/null | head -1)
+            tunnel_url=$(_tunnel_cloudflare_parse_log "$(cat "$log_file" 2>/dev/null)")
             if [[ -n "$tunnel_url" ]]; then break; fi
         fi
         sleep 1
@@ -395,11 +435,138 @@ tunnel_ngrok_stop() {
     fi
 }
 
+# =================================================================
+# SSH DRIVER (v1.10.0): localhost.run, pinggy
+#
+# Contract identical to the cloudflare/ngrok drivers:
+#   start(target_url, log_file, host_header) -> _DPX_TUNNEL_PID/_DPX_TUNNEL_URL;
+#   stop(pid) — TERM, grace, KILL.
+#
+# Plain `ssh -R` reverse tunnels: no vendor binary, no account, no
+# interactive prompts (BatchMode + accept-new). The service terminates
+# TLS at its edge and forwards plain HTTP to the local target with the
+# original Host header unchanged. The DDEV target is the web container
+# port mapping (services.web), which answers any Host, so no
+# host-header rewrite is required (verified with DDEV v1.25.6).
+#
+# The public URL extracts from the ssh banner; every provider has its
+# own parser — a new SSH provider means one case in tunnel_ssh_start
+# and one parser below. The provider id arrives via _DPX_TUNNEL_PROVIDER
+# (set in cmd_tunnel before tunnel_provider_start, same global the
+# cleanup trap uses).
+# =================================================================
+
+_tunnel_ssh_parse_localhostrun() {
+    local payload="$1"
+    printf '%s\n' "$payload" \
+        | grep -oE 'https://[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.lhr\.life' \
+        | head -1
+}
+
+_tunnel_ssh_parse_pinggy() {
+    local payload="$1"
+    printf '%s\n' "$payload" \
+        | grep -oE 'https://[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.(pinggy\.net|pinggy-free\.link|pinggy\.io)' \
+        | head -1
+}
+
+_tunnel_ssh_parse_url() {
+    local provider="$1"
+    local payload="$2"
+    case "$provider" in
+        "$TUNNEL_PROVIDER_LOCALHOSTRUN") _tunnel_ssh_parse_localhostrun "$payload" ;;
+        "$TUNNEL_PROVIDER_PINGGY")       _tunnel_ssh_parse_pinggy "$payload" ;;
+    esac
+}
+
+tunnel_ssh_check() {
+    if ! command -v ssh >/dev/null 2>&1; then
+        print_error "$(t tunnel.ssh.not_found)"
+        return 1
+    fi
+    print_success "$(t tunnel.binary.found ssh "$(ssh -V 2>&1)")"
+    return 0
+}
+
+tunnel_ssh_start() {
+    local target_url="$1"
+    local log_file="$2"
+    local host_header="${3:-}"   # unused: ssh services forward Host as-is
+
+    local provider="${_DPX_TUNNEL_PROVIDER:-}"
+    local target_port="${target_url##*:}"
+    [[ "$target_port" =~ ^[0-9]+$ ]] || target_port=80
+
+    local -a cmd=(ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ExitOnForwardFailure=yes)
+
+    case "$provider" in
+        "$TUNNEL_PROVIDER_LOCALHOSTRUN")
+            cmd+=(-R "80:127.0.0.1:${target_port}" "nokey@localhost.run")
+            ;;
+        "$TUNNEL_PROVIDER_PINGGY")
+            cmd+=(-p 443 -R "80:127.0.0.1:${target_port}" "free.pinggy.io")
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    "${cmd[@]}" > "$log_file" 2>&1 </dev/null &
+    local pid=$!
+    _DPX_TUNNEL_PID="$pid"
+
+    print_info "$(t tunnel.ssh.running "$provider" "$pid")"
+    print_info "$(t tunnel.waiting_url)"
+
+    local tunnel_url=""
+    local deadline=$(( SECONDS + TUNNEL_SSH_MAX_WAIT ))
+
+    while (( SECONDS < deadline )); do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            echo "" >&2
+            print_error "$(t tunnel.ssh.exited)"
+            tail -5 "$log_file" 2>/dev/null | sed 's/^/    /' >&2
+            return 1
+        fi
+        tunnel_url=$(_tunnel_ssh_parse_url "$provider" "$(cat "$log_file" 2>/dev/null)")
+        if [[ -n "$tunnel_url" ]]; then break; fi
+        printf '.' >&2
+        sleep "$TUNNEL_SSH_POLL_INTERVAL"
+    done
+    echo "" >&2
+
+    if [[ -z "$tunnel_url" ]]; then
+        print_error "$(t tunnel.ssh.timeout "$TUNNEL_SSH_MAX_WAIT")"
+        if kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; fi
+        return 1
+    fi
+
+    _DPX_TUNNEL_URL="$tunnel_url"
+    print_success "$(t tunnel.created "$tunnel_url")"
+    return 0
+}
+
+tunnel_ssh_stop() {
+    local pid="$1"
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+        print_info "$(t tunnel.provider.stopping ssh "$pid")"
+        kill "$pid" 2>/dev/null
+        local wait_count=0
+        while kill -0 "$pid" 2>/dev/null && (( wait_count < 10 )); do
+            sleep 0.5
+            ((wait_count++))
+        done
+        if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid" 2>/dev/null; fi
+        print_success "$(t tunnel.provider.stopped ssh)"
+    fi
+}
+
 tunnel_provider_check() {
     local provider="$1"
     case "$provider" in
         "$TUNNEL_PROVIDER_CLOUDFLARE") tunnel_cloudflare_check ;;
         "$TUNNEL_PROVIDER_NGROK")      tunnel_ngrok_check ;;
+        "$TUNNEL_PROVIDER_LOCALHOSTRUN"|"$TUNNEL_PROVIDER_PINGGY") tunnel_ssh_check ;;
         *) print_error "$(t tunnel.provider.unknown "$provider")"; return 1 ;;
     esac
 }
@@ -409,6 +576,7 @@ tunnel_provider_start() {
     case "$provider" in
         "$TUNNEL_PROVIDER_CLOUDFLARE") tunnel_cloudflare_start "$target_url" "$log_file" "$host_header" ;;
         "$TUNNEL_PROVIDER_NGROK")      tunnel_ngrok_start "$target_url" "$log_file" "$host_header" ;;
+        "$TUNNEL_PROVIDER_LOCALHOSTRUN"|"$TUNNEL_PROVIDER_PINGGY") tunnel_ssh_start "$target_url" "$log_file" "$host_header" ;;
         *) return 1 ;;
     esac
 }
@@ -418,6 +586,7 @@ tunnel_provider_stop() {
     case "$provider" in
         "$TUNNEL_PROVIDER_CLOUDFLARE") tunnel_cloudflare_stop "$pid" ;;
         "$TUNNEL_PROVIDER_NGROK")      tunnel_ngrok_stop "$pid" ;;
+        "$TUNNEL_PROVIDER_LOCALHOSTRUN"|"$TUNNEL_PROVIDER_PINGGY") tunnel_ssh_stop "$pid" ;;
     esac
 }
 
@@ -1276,8 +1445,9 @@ cmd_tunnel() {
         local preferred
         preferred="$(config_normalize_provider "$(get_config 'default_tunnel_provider' '')")"
         case "$preferred" in
-            ngrok)      command -v ngrok      >/dev/null 2>&1 && provider="ngrok" ;;
-            cloudflare) command -v cloudflared >/dev/null 2>&1 && provider="cloudflare" ;;
+            ngrok)           command -v ngrok      >/dev/null 2>&1 && provider="ngrok" ;;
+            cloudflare)      command -v cloudflared >/dev/null 2>&1 && provider="cloudflare" ;;
+            "localhost.run"|"pinggy") command -v ssh >/dev/null 2>&1 && provider="$preferred" ;;
         esac
         [[ -n "$provider" ]] && print_info "$(t tunnel.provider.configured "$provider")"
     fi
@@ -1364,7 +1534,12 @@ cmd_tunnel() {
 
     local cloudflared_target_url="http://127.0.0.1:${http_port}"
     local cloudflared_host_header="$local_domain"
-    print_info "$(t tunnel.cloudflare.route "$cloudflared_target_url" "$cloudflared_host_header")"
+    case "$provider" in
+        "localhost.run"|"pinggy")
+            print_info "$(t tunnel.ssh.route "$cloudflared_target_url")" ;;
+        *)
+            print_info "$(t tunnel.cloudflare.route "$cloudflared_target_url" "$cloudflared_host_header")" ;;
+    esac
 
     local log_file
     log_file=$(create_temp_file)

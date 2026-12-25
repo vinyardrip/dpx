@@ -42,7 +42,7 @@ declare -A DEFAULT_CONFIG=(
     ["admin_email"]="admin@example.com"
     ["admin_pass"]="admin"
     ["project_tld"]="lo"
-    ["default_tunnel_provider"]="ngrok"   # ngrok | cloudflare (dpx tunnel)
+    ["default_tunnel_provider"]="ngrok"   # ngrok | cloudflare | localhost.run | pinggy (dpx tunnel)
     ["db_user"]="db"                      # MySQL/MariaDB credentials used by scaffolders
     ["db_password"]="db"
     ["cli_lang"]="auto"                   # auto | en | ru (CLI output language)
@@ -368,23 +368,27 @@ list_config() {
 # Canonicalize tunnel provider input. Accepted aliases are folded
 # silently; unknown values are echoed back unchanged so callers can
 # still reject them with their own error message.
-#   cloudflared | cf -> cloudflare
-#   ngrok            -> ngrok
+#   cloudflared | cf                       -> cloudflare
+#   ngrok                                  -> ngrok
+#   localhost.run | localhostrun | lhr     -> localhost.run
+#   pinggy | pinggy.io | free.pinggy.io    -> pinggy
 config_normalize_provider() {
     local value="${1:-}"
     value="${value,,}"
 
     case "$value" in
-        cloudflare|cloudflared|cf) printf '%s\n' "cloudflare" ;;
-        ngrok)                     printf '%s\n' "ngrok" ;;
-        *)                         printf '%s\n' "$value" ;;
+        cloudflare|cloudflared|cf)           printf '%s\n' "cloudflare" ;;
+        ngrok)                               printf '%s\n' "ngrok" ;;
+        localhost\.run|localhostrun|lhr)     printf '%s\n' "localhost.run" ;;
+        pinggy|pinggy\.io|free\.pinggy\.io)  printf '%s\n' "pinggy" ;;
+        *)                                   printf '%s\n' "$value" ;;
     esac
 }
 
 # True when the value is a provider DPX can actually drive.
 config_provider_is_valid() {
     case "$(config_normalize_provider "${1:-}")" in
-        ngrok|cloudflare) return 0 ;;
+        ngrok|cloudflare|localhost.run|pinggy) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -587,12 +591,16 @@ config_run_wizard() {
     prompt_input "$(t cfg.q.backup_path)" "$backup_dir" backup_dir
 
     provider="$(config_normalize_provider "$(get_config 'default_tunnel_provider' 'ngrok')")"
-    if config_needs_first_run && command -v cloudflared >/dev/null 2>&1 \
-        && ! command -v ngrok >/dev/null 2>&1; then
-        provider="cloudflare"
+    if config_needs_first_run; then
+        if command -v cloudflared >/dev/null 2>&1 && ! command -v ngrok >/dev/null 2>&1; then
+            provider="cloudflare"
+        elif ! command -v cloudflared >/dev/null 2>&1 && ! command -v ngrok >/dev/null 2>&1 \
+            && command -v ssh >/dev/null 2>&1; then
+            provider="localhost.run"
+        fi
     fi
     while :; do
-        prompt_input "$(t cfg.q.provider) (ngrok/cloudflare)" "$provider" provider
+        prompt_input "$(t cfg.q.provider) (ngrok/cloudflare/localhost.run/pinggy)" "$provider" provider
         if config_provider_is_valid "$provider"; then
             provider="$(config_normalize_provider "$provider")"
             break

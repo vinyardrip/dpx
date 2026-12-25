@@ -521,6 +521,182 @@ else
 fi
 
 # =================================================================
+# SECTION F2: SSH PROVIDERS (localhost.run, pinggy) + CLOUDFLARE FIX
+# =================================================================
+
+echo ""
+echo "${TEST_CYAN}=== ssh providers: URL parsers ===${TEST_RESET}"
+
+# Banner fixtures mirror the real services (captured 2026-12-02).
+LHR_BANNER='Welcome to localhost.run!
+
+To set up and manage custom domains go to https://admin.localhost.run/
+
+visit the documentation site: https://localhost.run/docs/
+
+ffd5d751c64752.app.lhr.life tunneled with tls termination, https://ffd5d751c64752.app.lhr.life'
+
+PINGGY_BANNER='Tunnel established. Visit:
+https://qrnbe-178-121-7-134.run.pinggy-free.link
+http://qrnbe-178-121-7-134.run.pinggy-free.link
+session expires in 60 minutes'
+
+CF_OK_LOG='2026-12-02T10:00:00Z INF |  Your quick Tunnel has been created! Visit it at:
+https://random-words-here.trycloudflare.com'
+
+CF_FAIL_LOG='2026-12-02T10:00:00Z ERR failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": connection reset by peer'
+
+CF_MIXED_LOG='Post "https://api.trycloudflare.com/tunnel": reset
+retrying
+https://real-words.trycloudflare.com'
+
+test_start "[ssh] localhostrun parser picks the tunnel URL from banner"
+check_value "https://ffd5d751c64752.app.lhr.life" "$(_tunnel_ssh_parse_localhostrun "$LHR_BANNER")"
+
+test_start "[ssh] localhostrun parser ignores localhost.run doc links"
+check_value "" "$(_tunnel_ssh_parse_localhostrun 'docs at https://localhost.run/docs/ and https://admin.localhost.run/')"
+
+test_start "[ssh] pinggy parser picks the https URL, not the http one"
+check_value "https://qrnbe-178-121-7-134.run.pinggy-free.link" "$(_tunnel_ssh_parse_pinggy "$PINGGY_BANNER")"
+
+test_start "[ssh] parsers return empty on garbage/no-URL banners (lhr)"
+check_value "" "$(_tunnel_ssh_parse_localhostrun 'no urls here')"
+
+test_start "[ssh] parsers return empty on garbage/no-URL banners (pinggy)"
+check_value "" "$(_tunnel_ssh_parse_pinggy '<<< garbage >>>')"
+
+test_start "[ssh] pinggy parser rejects http-only banner"
+check_value "" "$(_tunnel_ssh_parse_url pinggy 'only http://plain.host.example')"
+
+test_start "[ssh] provider dispatcher resolves localhost.run"
+check_value "https://x.app.lhr.life" "$(_tunnel_ssh_parse_url localhost.run 'https://x.app.lhr.life')"
+
+test_start "[ssh] provider dispatcher resolves pinggy"
+check_value "https://y.run.pinggy-free.link" "$(_tunnel_ssh_parse_url pinggy 'https://y.run.pinggy-free.link')"
+
+test_start "[ssh] unknown provider returns empty (no crash)"
+check_value "" "$(_tunnel_ssh_parse_url terraform 'https://x.app.lhr.life')"
+
+test_start "[ssh] providers detected when ssh client exists"
+if command -v ssh >/dev/null 2>&1; then
+    detected="$(tunnel_detect_providers)"
+    if grep -qx "localhost.run" <<< "$detected" && grep -qx "pinggy" <<< "$detected"; then
+        test_pass
+    else
+        test_fail "ssh providers missing from detection: $detected"
+    fi
+else
+    test_pass
+fi
+
+test_start "[ssh] start(): full lifecycle with mocked ssh binary"
+cat > "$SHIM_BIN/ssh" << 'EOF'
+#!/usr/bin/env bash
+# Fake ssh: validates the flags dpx passes, prints a banner, sleeps.
+for a in "$@"; do
+    case "$a" in
+        -o|-R|-p) ;;
+        *=*) ;;                              # option values (BatchMode=yes, ...)
+        80:127.0.0.1:29832) ;;               # forward spec
+        nokey@localhost.run|free.pinggy.io) ;;
+        *) echo "UNEXPECTED_ARG $a" >> "$FAKE_SSH_ARGS_BAD" ;;
+    esac
+done
+printf '%s\n' 'Welcome!' 'tunneled, https://fake-banner-lhr.app.lhr.life'
+exec sleep 60
+EOF
+chmod +x "$SHIM_BIN/ssh"
+# shellcheck disable=SC2030,SC2031
+ssh_lifecycle_out="$(
+    {
+        export PATH="$SHIM_BIN:$PATH"
+        # shellcheck disable=SC2034
+        TUNNEL_SSH_POLL_INTERVAL=0.05
+        export FAKE_SSH_ARGS_BAD="$TEST_TEMP_DIR/ssh_args_bad"
+        _DPX_TUNNEL_PROVIDER="localhost.run"
+        log_file="$TEST_TEMP_DIR/ssh.log"
+        if tunnel_ssh_start "http://127.0.0.1:29832" "$log_file" ""; then
+            echo "START_OK url=$_DPX_TUNNEL_URL"
+            tunnel_ssh_stop "$_DPX_TUNNEL_PID"
+            if kill -0 "$_DPX_TUNNEL_PID" 2>/dev/null; then
+                echo "ORPHAN_LEFT"
+            else
+                echo "ORPHAN_CLEAN"
+            fi
+        else
+            echo "START_FAIL"
+        fi
+    } 2>/dev/null
+)"
+check_marker "START_OK" "$ssh_lifecycle_out"
+
+test_start "[ssh] stop(): zero orphan processes after shutdown"
+check_marker "ORPHAN_CLEAN" "$ssh_lifecycle_out"
+
+test_start "[ssh] fake ssh accepted every dpx flag"
+if [[ -f "$TEST_TEMP_DIR/ssh_args_bad" ]] && [[ -s "$TEST_TEMP_DIR/ssh_args_bad" ]]; then
+    test_fail "unexpected flags passed to ssh: $(cat "$TEST_TEMP_DIR/ssh_args_bad")"
+else
+    test_pass
+fi
+
+test_start "[ssh] banner URL parsed in mocked lifecycle"
+check_marker "url=https://fake-banner-lhr.app.lhr.life" "$ssh_lifecycle_out"
+
+test_start "[ssh] dead ssh process fails fast with log tail"
+cat > "$SHIM_BIN/ssh" << 'EOF'
+#!/usr/bin/env bash
+# Fake ssh that fails immediately (like a refused connection).
+echo 'ssh: connect to host localhost.run port 22: Connection refused' >&2
+exit 255
+EOF
+chmod +x "$SHIM_BIN/ssh"
+dead_rc=0
+# shellcheck disable=SC2030,SC2031
+dead_out="$(
+    {
+        export PATH="$SHIM_BIN:$PATH"
+        # shellcheck disable=SC2034
+        TUNNEL_SSH_POLL_INTERVAL=0.05
+        _DPX_TUNNEL_PROVIDER="localhost.run"
+        tunnel_ssh_start "http://127.0.0.1:29832" "$TEST_TEMP_DIR/ssh-dead.log" "" >/dev/null 2>&1
+    }
+)" || dead_rc=$?
+if (( dead_rc != 0 )); then
+    test_pass
+else
+    test_fail "expected non-zero rc for dead process, out='$dead_out'"
+fi
+
+echo ""
+echo "${TEST_CYAN}=== cloudflare: log parser (api. rejection fix) ===${TEST_RESET}"
+
+test_start "[cloudflare] picks the real tunnel URL"
+check_value "https://random-words-here.trycloudflare.com" "$(_tunnel_cloudflare_parse_log "$CF_OK_LOG")"
+
+test_start "[cloudflare] api.trycloudflare.com error line rejected"
+check_value "" "$(_tunnel_cloudflare_parse_log "$CF_FAIL_LOG")"
+
+test_start "[cloudflare] api. line skipped when a real URL follows"
+check_value "https://real-words.trycloudflare.com" "$(_tunnel_cloudflare_parse_log "$CF_MIXED_LOG")"
+
+test_start "[providers] config accepts ssh provider aliases"
+if config_provider_is_valid "localhost.run" && config_provider_is_valid "pinggy" \
+    && config_provider_is_valid "localhostrun" && config_provider_is_valid "lhr" \
+    && config_provider_is_valid "pinggy.io"; then
+    test_pass
+else
+    test_fail "ssh provider aliases rejected by config_provider_is_valid"
+fi
+
+test_start "[providers] invalid provider still rejected"
+if config_provider_is_valid "terraform" || config_provider_is_valid ""; then
+    test_fail "invalid provider accepted"
+else
+    test_pass
+fi
+
+# =================================================================
 # SECTION G: NGROK PARSERS UNDER DARWIN (BSD-simulation)
 # =================================================================
 
