@@ -60,6 +60,21 @@ _dpx_init_colors
 # FUNCTIONS OUTPUT — all write in STDERR (>&2)
 # =================================================================
 
+# Append plain-text severity records to the active session log without
+# failing if the log path is unwritable or not yet initialized.
+_dpx_log_append() {
+    local level="$1"
+    local message="$2"
+    local log_file="${DPX_SESSION_LOG_FILE:-}"
+
+    [[ -n "$log_file" ]] || return 0
+    local log_dir
+    log_dir="$(dirname "$log_file")"
+    [[ -d "$log_dir" ]] || mkdir -p "$log_dir" 2>/dev/null || return 0
+
+    printf '[%s] %s: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$level" "$message" >> "$log_file" 2>/dev/null || true
+}
+
 print_header() {
     printf '\n%s--- %s ---%s\n' "$COLOR_BLUE" "$1" "$COLOR_RESET" >&2
 }
@@ -69,10 +84,12 @@ print_success() {
 }
 
 print_warning() {
+    _dpx_log_append "WARNING" "$1"
     printf '%s%s %s%s\n' "$COLOR_YELLOW" "$(t msg_warning)" "$1" "$COLOR_RESET" >&2
 }
 
 print_error() {
+    _dpx_log_append "ERROR" "$1"
     printf '%s%s: %s%s\n' "$COLOR_RED" "$(t lbl.error)" "$1" "$COLOR_RESET" >&2
 }
 
@@ -102,6 +119,7 @@ print_celebration() {
 }
 
 print_fatal() {
+    _dpx_log_append "FATAL" "$1"
     printf '\n%s━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%s\n' "$COLOR_RED" "$COLOR_RESET" >&2
     printf '%sFATAL: %s%s\n' "$COLOR_BOLD$COLOR_RED" "$1" "$COLOR_RESET" >&2
     printf '%s━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━%s\n' "$COLOR_RED" "$COLOR_RESET" >&2

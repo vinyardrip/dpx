@@ -409,6 +409,7 @@ STAGE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/dpx_stage2_XXXXXX")"
 mkdir -p "$STAGE_TMP/.dpx"
 echo "CRASH TRACE from previous session" > "$STAGE_TMP/.dpx/debug.log"
 
+# shellcheck disable=SC2030,SC2031
 (
     export DPX_SESSION_LOG_DIR="$STAGE_TMP"
     dpx_init_session_log "db snap"
@@ -433,6 +434,36 @@ if grep -qF "CRASH TRACE from previous session" "$STAGE_TMP/.dpx/debug.log" 2>/d
     test_fail "truncate semantics regressed"
 else
     test_pass
+fi
+
+test_start "print_error, print_fatal and print_warning append to session log"
+# shellcheck disable=SC2030,SC2031
+(
+    export DPX_SESSION_LOG_DIR="$STAGE_TMP"
+    unset _DPX_SESSION_LOG_INITIALIZED
+    dpx_init_session_log "log_check"
+    print_warning "disk space low"
+    print_error "bad config"
+    print_fatal "unrecoverable error"
+) </dev/null >/dev/null 2>&1
+if grep -qF "WARNING: disk space low" "$STAGE_TMP/.dpx/debug.log" 2>/dev/null \
+   && grep -qF "ERROR: bad config" "$STAGE_TMP/.dpx/debug.log" 2>/dev/null \
+   && grep -qF "FATAL: unrecoverable error" "$STAGE_TMP/.dpx/debug.log" 2>/dev/null; then
+    test_pass
+else
+    test_fail "severity logs missing from $STAGE_TMP/.dpx/debug.log"
+fi
+
+test_start "print_error/print_fatal stay safe without active session log"
+if (
+    unset DPX_SESSION_LOG_FILE
+    print_warning "warn only stderr"
+    print_error "err only stderr"
+    print_fatal "fatal only stderr"
+) </dev/null >/dev/null 2>&1; then
+    test_pass
+else
+    test_fail "print_* failed when DPX_SESSION_LOG_FILE is unset"
 fi
 
 echo ""
