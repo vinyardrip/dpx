@@ -645,13 +645,13 @@ db_post_import_cms() {
             ) >&2
             print_success "Joomla: cache flushed. Verify configuration.php if database problems occur."
             ;;
-        "$CMS_TYPE_OPENCART")
-            print_info "Project OpenCart: cleanup system/storage/cache and modification..." >&2
+        "$CMS_TYPE_OPENCART" | "$CMS_TYPE_OCSTORE")
+            print_info "Project $(get_cms_name "$cms_type"): cleanup system/storage/cache and modification..." >&2
             (
                 cd "$project_path" || exit 1
                 find system/storage/cache system/storage/modification -mindepth 1 ! -name 'index.html' -delete 2>/dev/null
             ) >&2
-            print_success "OpenCart: cache modification flushed. Update them in the admin panel if needed."
+            print_success "$(get_cms_name "$cms_type"): cache modification flushed. Update them in the admin panel if needed."
             ;;
         *)
             print_info "Type project: $(get_cms_name "$cms_type") — no cache post-processing required." >&2

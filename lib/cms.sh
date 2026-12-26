@@ -235,7 +235,7 @@ configure_cms_for_ddev() {
         "$CMS_TYPE_JOOMLA")
             configure_joomla_config "$project_path" "$new_url"
             ;;
-        "$CMS_TYPE_OPENCART")
+        "$CMS_TYPE_OPENCART" | "$CMS_TYPE_OCSTORE")
             configure_opencart_config "$project_path" "$new_url"
             ;;
         *)
