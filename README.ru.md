@@ -2,9 +2,9 @@
 
 [Читать на английском](README.md)
 
-> **v1.10.0 (Stable)**
+> **v1.11.0 (Stable)**
 
-![Version](https://img.shields.io/badge/version-1.10.0-blue)
+![Version](https://img.shields.io/badge/version-1.11.0-blue)
 ![Bash](https://img.shields.io/badge/Bash-4.0+-green)
 ![DDEV](https://img.shields.io/badge/DDEV-1.21.0+-blue)
 ![Docker](https://img.shields.io/badge/Docker-20.10+-blue)
@@ -368,7 +368,7 @@ bash tests/test_tunnel_patch.sh
 bash tests/test_macos_sim.sh
 ```
 
-В репозитории v1.10.0 есть покрытие Linux и симуляция Darwin. Реальный macOS, WSL2 и полевое тестирование остаются отдельными пунктами roadmap.
+В репозитории v1.11.0 есть покрытие Linux и симуляция Darwin. Реальный macOS, WSL2 и полевое тестирование остаются отдельными пунктами roadmap.
 
 ## Решение проблем
 
