@@ -290,6 +290,37 @@ else
 fi
 
 # =================================================================
+# SECTION D: interactive location selector (new_select_location)
+# =================================================================
+
+echo ""
+echo "${TEST_CYAN}=== new_select_location ===${TEST_RESET}"
+
+test_start "new_select_location: empty/1 -> root, 2/here -> here (menu on stderr)"
+loc_root="$(printf '\n' | new_select_location "/tmp/cur" "/tmp/ws" 2>/dev/null)"
+loc_one="$(printf '1\n' | new_select_location "/tmp/cur" "/tmp/ws" 2>/dev/null)"
+loc_two="$(printf '2\n' | new_select_location "/tmp/cur" "/tmp/ws" 2>/dev/null)"
+loc_here="$(printf ' here \n' | new_select_location "/tmp/cur" "/tmp/ws" 2>/dev/null)"
+loc_err="$(printf '2\n' | new_select_location "/tmp/cur" "/tmp/ws" 2>&1 >/dev/null)"
+if [[ "$loc_root" == "root" ]] && [[ "$loc_one" == "root" ]] \
+    && [[ "$loc_two" == "here" ]] && [[ "$loc_here" == "here" ]] \
+    && grep -qF "1)" <<<"$loc_err" && grep -qF "2)" <<<"$loc_err"; then
+    test_pass
+else
+    test_fail "root='$loc_root' one='$loc_one' two='$loc_two' here='$loc_here'"
+fi
+
+test_start "new_select_location: invalid choice retries, EOF aborts"
+loc_retry="$(printf 'bad\n2\n' | new_select_location "/tmp/cur" "/tmp/ws" 2>/dev/null)"
+eof_rc=0
+printf '' | new_select_location "/tmp/cur" "/tmp/ws" >/dev/null 2>&1 || eof_rc=$?
+if [[ "$loc_retry" == "here" ]] && [[ "$eof_rc" -eq 1 ]]; then
+    test_pass
+else
+    test_fail "retry='$loc_retry' eof_rc='$eof_rc'"
+fi
+
+# =================================================================
 # SUMMARIES
 # =================================================================
 

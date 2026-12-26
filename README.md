@@ -114,7 +114,7 @@ Creates a DDEV project using one of six scaffolders. Without `--cms`, the comman
 | `--type TYPE` | Alias of `--cms` | Compatibility alias |
 | `--php VERSION` | Configuration default, normally `7.4` | DDEV PHP version |
 | `--db` | Off by default | Creates database data immediately after the container starts |
-| `--here` | Off by default | Scaffolds in the current directory instead of `ddev_projects_base_path`; without an explicit name the directory name becomes the project name. Refuses to run when the current directory is already a DDEV project |
+| `--here` | Off by default | Scaffolds in the current directory instead of `ddev_projects_base_path` (also selectable interactively when running `dpx new` with no name); without an explicit name the directory name becomes the project name. Refuses to run when the current directory is already a DDEV project |
 | `-y`, `--yes` | Off by default | Skips confirmations and makes the workflow non-interactive where possible |
 | `--archive` | Not a current `dpx new` option in v1.6.0 | Archive URLs are resolved internally from environment overrides, GitHub releases or source archives; this flag is not parsed by the shipped command |
 | `--non-interactive` | Not a current parser option | Use `-y` for the supported non-interactive confirmation switch |

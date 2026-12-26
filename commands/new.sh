@@ -119,6 +119,43 @@ MENU
     printf '%s\n' "$resolved"
 }
 
+# Interactive location selection when --here is not supplied.
+# Menu -> STDERR, resolved mode ("root" | "here") -> STDOUT.
+new_select_location() {
+    local current_dir="$1"
+    local projects_root="$2"
+
+    printf '\n--- %s ---\n' "$(t new.loc.header)" >&2
+    printf '  %s\n' "$(t new.loc.root "$projects_root")" >&2
+    printf '  %s\n\n' "$(t new.loc.here "$current_dir")" >&2
+
+    local input=""
+    while :; do
+        input=""
+        if ! read -r -p "$(t new.loc.prompt)" input; then
+            print_error "$(t err.input.aborted)"
+            return 1
+        fi
+        input="${input#"${input%%[![:space:]]*}"}"
+        input="${input%"${input##*[![:space:]]}"}"
+        input="${input,,}"
+
+        case "$input" in
+            ""|1|root)
+                printf 'root\n'
+                return 0
+                ;;
+            2|here|cwd|current)
+                printf 'here\n'
+                return 0
+                ;;
+            *)
+                print_warning "$(t err.unknown.choice "$input")"
+                ;;
+        esac
+    done
+}
+
 # =================================================================
 # PRIMITIVES SCAFFOLD (clean file operations — tested)
 # =================================================================
@@ -618,13 +655,31 @@ cmd_new() {
     # [v1.9.4] --here: scaffold in the CURRENT folder instead of
     # PROJECTS_ROOT. Without an explicit name the folder name becomes the
     # project name (the same default DDEV itself uses).
+    # In interactive mode without --here and without an explicit name,
+    # offer choosing between PROJECTS_ROOT and the current directory.
     local here_flag=false
     has_arg "here" && here_flag=true
+
+    local projects_root="${PROJECTS_ROOT:-$(get_config "ddev_projects_base_path")}"
+
+    if [[ "$here_flag" == false && -z "$project_name" && -t 0 ]]; then
+        local loc_choice=""
+        loc_choice=$(new_select_location "$PWD" "$projects_root") || return 1
+        [[ "$loc_choice" == "here" ]] && here_flag=true
+    fi
 
     local project_path
     if [[ "$here_flag" == true ]]; then
         project_path="$PWD"
-        [[ -z "$project_name" ]] && project_name=$(basename "$project_path")
+        if [[ -z "$project_name" ]]; then
+            local default_here_name
+            default_here_name=$(basename "$project_path")
+            if [[ -t 0 ]]; then
+                prompt_input "1. Name new project (e.g., my-cool-site)" "$default_here_name" project_name
+            else
+                project_name="$default_here_name"
+            fi
+        fi
         validate_project_name "$project_name" || return 1
         if [[ -f "${project_path}/.ddev/config.yaml" ]]; then
             print_error "--here: current directory is already a DDEV project: $project_path"
@@ -636,7 +691,7 @@ cmd_new() {
         fi
         validate_project_name "$project_name" || return 1
 
-        project_path="${PROJECTS_ROOT}/${project_name}"
+        project_path="${projects_root}/${project_name}"
         if [[ -d "$project_path" ]]; then
             print_error "Directory already exists: $project_path"
             return 1
